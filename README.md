@@ -1,8 +1,8 @@
 # Mk4U\Cache
 
-![GitHub Release](https://img.shields.io/github/v/release/alexsandrov16/cache?include_prereleases&style=flat-square&color=blue)
-![GitHub code size in bytes](https://img.shields.io/github/languages/code-size/alexsandrov16/cache?style=flat-square)
-![GitHub License](https://img.shields.io/github/license/alexsandrov16/cache?style=flat-square)
+![GitHub Release](https://img.shields.io/github/v/release/al3x5dev/cache?include_prereleases&style=flat-square&color=blue)
+![GitHub code size in bytes](https://img.shields.io/github/languages/code-size/al3x5dev/cache?style=flat-square)
+![GitHub License](https://img.shields.io/github/license/al3x5dev/cache?style=flat-square)
 
 A simple and flexible cache system for PHP.
 
