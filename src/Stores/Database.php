@@ -7,31 +7,40 @@ use Mk4U\Cache\Connections\Drivers\Mysql;
 use Mk4U\Cache\Connections\Drivers\Sqlite;
 use Mk4U\Cache\Exceptions\InvalidArgumentException;
 use Mk4U\Cache\KeyHelperTrait;
+use Mk4U\Cache\TtlHelperTrait;
 use Psr\SimpleCache\CacheInterface;
 
 /**
- * undocumented class
+ * Database store
  */
 class Database implements CacheInterface
 {
+    use KeyHelperTrait;
+    use TtlHelperTrait;
+
     protected DB $db;
     protected int $ttl = 300;
 
-    use KeyHelperTrait;
-
     public function __construct(array $config)
     {
-        $this->db = match ($config['connection'] ?? 'sqlite') {
+        if (empty($config['database']) || !is_string($config['database'])) {
+            throw new InvalidArgumentException('The database path/name is required.');
+        }
+
+        $connection = $config['connection'] ?? 'sqlite';
+        $this->db = match ($connection) {
             'sqlite' => new Sqlite($config['database']),
             'mysql' => new Mysql(
-                $config['host'] ?? 'localhost',
-                $config['port'] ?? 3306,
+                (string) ($config['host'] ?? 'localhost'),
+                (string) ($config['port'] ?? 3306),
                 $config['database'],
-                $config['user'] ?? 'root',
-                $config['pass'] ?? ''
+                (string) ($config['user'] ?? 'root'),
+                // Se acepta tanto `password` (documentado) como `pass` (histórico).
+                (string) ($config['password'] ?? $config['pass'] ?? '')
             ),
-            default => throw new InvalidArgumentException("Unsupported database drivers: {$config['connection']}")
+            default => throw new InvalidArgumentException("Unsupported database drivers: {$connection}")
         };
+
         $this->db->makeTable();
 
         $this->ttl = $config['ttl'] ?? $this->ttl;
@@ -42,19 +51,28 @@ class Database implements CacheInterface
      */
     public function get(string $key, mixed $default = null): mixed
     {
+        $this->validateKey($key);
 
-        if ($this->has($key)) {
-            $cache = $this->db->get($this->hashedKey($key));
-
-            if ($cache[0]->expire <= time()) {
-                $this->delete($key);
-                return $default;
-            }
-
-            return unserialize($cache[0]->value);
+        $cache = $this->db->get($this->hashedKey($key));
+        if (!isset($cache[0])) {
+            return $default;
         }
 
-        return $default;
+        if ($cache[0]->expire <= time()) {
+            $this->delete($key);
+
+            return $default;
+        }
+
+        $serialized = $cache[0]->value;
+        $value = @unserialize($serialized);
+
+        // Un valor false legítimo se serializa como 'b:0;'.
+        if ($value === false && $serialized !== serialize(false)) {
+            return $default;
+        }
+
+        return $value;
     }
 
     /**
@@ -62,10 +80,17 @@ class Database implements CacheInterface
      */
     public function set(string $key, mixed $value, null|int|\DateInterval $ttl = null): bool
     {
+        $this->validateKey($key);
+        $ttl = $this->normalizeTtl($ttl, $this->ttl);
+
+        if ($ttl <= 0) {
+            return $this->delete($key);
+        }
+
         return $this->db->set(
             $this->hashedKey($key),
             serialize($value),
-            time() + ($ttl ?? $this->ttl)
+            time() + $ttl
         );
     }
 
@@ -74,11 +99,9 @@ class Database implements CacheInterface
      */
     public function delete(string $key): bool
     {
-        if ($this->has($key)) {
-            return $this->db->delete($this->hashedKey($key));
-        }
+        $this->validateKey($key);
 
-        return false;
+        return $this->db->delete($this->hashedKey($key));
     }
 
     /**
@@ -89,79 +112,53 @@ class Database implements CacheInterface
         return $this->db->clear();
     }
 
-    /**
-     * Recupera múltiples valores de la caché por sus claves.
-     *
-     * @param iterable $keys Una colección iterable de claves de caché.
-     * @param mixed $default El valor por defecto a devolver para las claves que no existen.
-     * @return iterable Un array asociativo de claves y sus correspondientes 
-     * valores almacenados en caché.
-     */
     public function getMultiple(iterable $keys, mixed $default = null): iterable
     {
-        if (!is_array($keys) && !($keys instanceof \Traversable)) {
-            throw new InvalidArgumentException('$keys is neither an array nor a Traversable');
-        }
-
         $values = [];
 
         foreach ($keys as $key) {
+            $key = $this->normalizeIterableKey($key);
             $values[$key] = $this->get($key, $default);
         }
 
         return $values;
     }
 
-    /**
-     * Almacena múltiples valores en la caché.
-     *
-     * @param iterable $values Una colección iterable de pares clave-valor para 
-     * almacenar en la caché.
-     * @param null|int|\DateInterval $ttl Tiempo de vida opcional para los elementos 
-     * de caché.
-     * @return bool Verdadero en caso de éxito, falso en caso de fallo.
-     */
     public function setMultiple(iterable $values, null|int|\DateInterval $ttl = null): bool
     {
-        if (!is_array($values) && !($values instanceof \Traversable)) {
-            throw new InvalidArgumentException('$values is neither an array nor a Traversable');
-        }
-
-        $result = [];
+        $result = true;
 
         foreach ($values as $key => $value) {
-            $result[] = $this->set($key, $value, $ttl);
+            if (!$this->set($this->normalizeIterableKey($key), $value, $ttl)) {
+                $result = false;
+            }
         }
 
-        return !in_array(false, $result);
+        return $result;
     }
 
-    /**
-     * Elimina múltiples valores de la caché por sus claves.
-     *
-     * @param iterable $keys Una colección iterable de claves de caché a eliminar.
-     * @return bool Verdadero en caso de éxito, falso en caso de fallo.
-     */
     public function deleteMultiple(iterable $keys): bool
     {
-        if (!is_array($keys) && !($keys instanceof \Traversable)) {
-            throw new InvalidArgumentException('$keys is neither an array nor a Traversable');
-        }
-
-        $result = [];
+        $result = true;
 
         foreach ($keys as $key) {
-            $result[] = $this->delete($key);
+            if (!$this->delete($this->normalizeIterableKey($key))) {
+                $result = false;
+            }
         }
 
-        return !in_array(false, $result);
+        return $result;
     }
 
     /**
-     * Verifica si un valor existe en la caché por su clave.
+     * Verifica si un valor existe y no ha expirado.
      */
     public function has(string $key): bool
     {
-        return $this->db->exists($this->hashedKey($key));
+        $this->validateKey($key);
+
+        $cache = $this->db->get($this->hashedKey($key));
+
+        return isset($cache[0]) && $cache[0]->expire > time();
     }
 }

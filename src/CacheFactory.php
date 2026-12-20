@@ -13,19 +13,13 @@ use Psr\SimpleCache\CacheInterface;
  */
 class CacheFactory
 {
-    private static ?CacheInterface $instance = null;
-
-    public static function create(string $store = 'file', array $config = [])
+    public static function create(string $store = 'file', array $config = []): CacheInterface
     {
-        if (!self::$instance instanceof CacheInterface) {
-            self::$instance = match ($store) {
-                'file' => new File($config),
-                'apcu' => new Apcu($config),
-                'database' => new Database($config),
-                default => throw new InvalidArgumentException("Unsupported store: {$store}")
-            };
-        }
-
-        return self::$instance;
+        return match ($store) {
+            'file' => new File($config),
+            'apcu' => new Apcu($config),
+            'database' => new Database($config),
+            default => throw new InvalidArgumentException("Unsupported store: {$store}")
+        };
     }
 }

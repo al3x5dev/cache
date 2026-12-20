@@ -24,7 +24,7 @@ class Sqlite extends DB
         ");
     }
 
-    public function set(string $key, string $value, $expire): bool
+    public function set(string $key, string $value, int $expire): bool
     {
         try {
             $q = $this->prepare("INSERT INTO cache(key, value, expire) VALUES(?, ?, ?)");
@@ -56,10 +56,8 @@ class Sqlite extends DB
 
     public function clear(): bool
     {
-        $r = $this->exec("DELETE FROM cache");
-        return (is_int($r) && $r > 0)
-            ? true
-            : false;
+        // DELETE sin filas afectadas devuelve 0, lo cual no es un error.
+        return $this->exec("DELETE FROM cache") !== false;
     }
 
     public function exists(string $key): bool
